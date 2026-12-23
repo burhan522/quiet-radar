@@ -1,0 +1,18 @@
+[package]
+name = "quiet-radar"
+description = "Side job and bank icons only show on the radar when you are close"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pengvin-mod = { path = "crates/pengvin-mod" }
+
+[profile.release]
+strip = true
+
+[workspace]
