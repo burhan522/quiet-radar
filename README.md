@@ -25,7 +25,7 @@ Under **Mods > Quiet Radar**:
 
 Once a second the mod looks through the list of map icons and puts the game's own "short range" rule on the ones above. Turning a switch off takes the rule away again. For the pink dot it leaves the last part out of the look the game gives to mission invitations, and puts it back when switched off. No code is patched and nothing is written to your save. It only runs on game version 1.0.2.1.
 
-Icons added by other mods are not touched.
+Icons are picked by their style, so an icon another mod adds with the same style is treated the same way.
 
 ## Build
 

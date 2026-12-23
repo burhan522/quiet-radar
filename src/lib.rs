@@ -182,7 +182,7 @@ impl QuietRadar {
         // Looked up again every time: a reload could have moved the list.
         let Some(at) = invite_at(self.host.title_base(), &read) else { return };
         let parts = INVITE_PARTS - u32::from(off);
-        // The game loads the list again with a save, and the dot is back with it.
+        // Looked at every second, in case something puts the dot back.
         let mut now = [0; 4];
         if !read(at, &mut now) {
             return;
@@ -196,7 +196,7 @@ impl QuietRadar {
         if unsafe { memory.write(at, &parts.to_le_bytes()) } {
             s.dots_off = off;
             s.redo = true;
-            self.host.log(LogLevel::Info, if again { "dot in the world for new missions: off again, the game had loaded it anew" } else if off { "dot in the world for new missions: off" } else { "dot in the world for new missions: on" });
+            self.host.log(LogLevel::Info, if again { "dot in the world for new missions: off again, something had put it back" } else if off { "dot in the world for new missions: off" } else { "dot in the world for new missions: on" });
         }
     }
 }
