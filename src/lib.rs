@@ -174,7 +174,7 @@ impl QuietRadar {
 impl QuietRadar {
     /// Leaves the dot out of the invitation look, or puts it back.
     fn dots(&self, s: &mut State, off: bool) {
-        if s.dots_off == off {
+        if !off && !s.dots_off {
             return;
         }
         let memory = self.host.memory();
@@ -182,11 +182,21 @@ impl QuietRadar {
         // Looked up again every time: a reload could have moved the list.
         let Some(at) = invite_at(self.host.title_base(), &read) else { return };
         let parts = INVITE_PARTS - u32::from(off);
+        // The game loads the list again with a save, and the dot is back with it.
+        let mut now = [0; 4];
+        if !read(at, &mut now) {
+            return;
+        }
+        if u32::from_le_bytes(now) == parts {
+            s.dots_off = off;
+            return;
+        }
+        let again = off && s.dots_off;
         // SAFETY: `invite_at` checked the entry; the list keeps its room, only its last part is skipped.
         if unsafe { memory.write(at, &parts.to_le_bytes()) } {
             s.dots_off = off;
             s.redo = true;
-            self.host.log(LogLevel::Info, if off { "dot in the world for new missions: off" } else { "dot in the world for new missions: on" });
+            self.host.log(LogLevel::Info, if again { "dot in the world for new missions: off again, the game had loaded it anew" } else if off { "dot in the world for new missions: off" } else { "dot in the world for new missions: on" });
         }
     }
 }
