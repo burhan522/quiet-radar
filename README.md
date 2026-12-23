@@ -18,11 +18,12 @@ Under **Mods > Quiet Radar**:
 - **Side jobs only when close** (on)
 - **Banks only when close** (on)
 - **Missions only when close** (off): mission icons too, main missions included
+- **No dot in the world for new missions** (on): a mission invitation also shows a pink dot in the world, however far away it is. This takes the dot away; the icon on the map stays
 - **Write the icon list to the log** (off): only needed to find out about another icon
 
 ## How it works
 
-Once a second the mod looks through the list of map icons and puts the game's own "short range" rule on the ones above. Turning a switch off takes the rule away again. No code is patched and nothing is written to your save. It only runs on game version 1.0.2.1.
+Once a second the mod looks through the list of map icons and puts the game's own "short range" rule on the ones above. Turning a switch off takes the rule away again. For the pink dot it leaves the last part out of the look the game gives to mission invitations, and puts it back when switched off. No code is patched and nothing is written to your save. It only runs on game version 1.0.2.1.
 
 Icons added by other mods are not touched.
 

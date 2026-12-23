@@ -19,15 +19,26 @@ const JOB: u32 = 0x567F_3AC3; // green, with a $
 const BANK: u32 = 0xEB34_0AEA;
 const MISSION: u32 = 0x3010_C163;
 const TRIES: u8 = 5;
+/// Pointer to the icon styles, then their number (u16). One entry: hash, .., +0x10 parts, +0x14 room, +0x18 list of parts.
+const STYLES_RVA: usize = 0x999_AA00;
+const STYLE: usize = 0x28;
+/// What a mission's "new invitation" look is based on. Its last part is the dot in the world, seen at any distance.
+const INVITE: u32 = 0xC2B5_ED29;
+const INVITE_PARTS: u32 = 9;
+const DOT_RVA: usize = 0x619_A890;
+/// The rule that gives a mission icon that look.
+const INVITED: u32 = 0x3900_F5CF;
 
 static JOBS: AtomicBool = AtomicBool::new(true);
 static BANKS: AtomicBool = AtomicBool::new(true);
 static MISSIONS: AtomicBool = AtomicBool::new(false);
+static DOTS: AtomicBool = AtomicBool::new(true);
 static LIST: AtomicBool = AtomicBool::new(false);
-const SWITCHES: [(&str, &str, &str, bool, &AtomicBool); 4] = [
+const SWITCHES: [(&str, &str, &str, bool, &AtomicBool); 5] = [
     ("jobs", "Side jobs only when close", "The green icons with a $.", true, &JOBS),
     ("banks", "Banks only when close", "The turquoise bank icon.", true, &BANKS),
     ("missions", "Missions only when close", "Mission icons too. Off keeps them on the edge of the radar.", false, &MISSIONS),
+    ("dots", "No dot in the world for new missions", "The pink dot a mission invitation shows in the world, however far away it is. The icon on the map stays.", true, &DOTS),
     ("list", "Write the icon list to the log", "Once per switch-on. Only needed to find out about another icon.", false, &LIST),
 ];
 
@@ -101,6 +112,28 @@ fn icons(pool_at: usize, read: &impl Fn(usize, &mut [u8]) -> bool) -> Option<Vec
     Some(out)
 }
 
+/// Where the invitation look keeps its number of parts, if it looks as expected.
+fn invite_at(base: usize, read: &impl Fn(usize, &mut [u8]) -> bool) -> Option<usize> {
+    let mut head = [0; 10];
+    if !read(base + STYLES_RVA, &mut head) {
+        return None;
+    }
+    let (list, count) = (u64_at(&head, 0) as usize, usize::from(u16::from_le_bytes([head[8], head[9]])));
+    let mut all = vec![0; count * STYLE];
+    if list == 0 || count == 0 || !read(list, &mut all) {
+        return None;
+    }
+    let i = all.chunks_exact(STYLE).position(|e| u32_at(e, 0) == INVITE)?;
+    let e = &all[i * STYLE..][..STYLE];
+    let (mut part, mut kind) = ([0; 8], [0; 8]);
+    let fits = u32_at(e, 0x14) == INVITE_PARTS
+        && [INVITE_PARTS, INVITE_PARTS - 1].contains(&u32_at(e, 0x10))
+        && read(u64_at(e, 0x18) as usize + (INVITE_PARTS as usize - 1) * 8, &mut part)
+        && read(u64_at(&part, 0) as usize, &mut kind)
+        && u64_at(&kind, 0) as usize == base + DOT_RVA;
+    fits.then_some(list + i * STYLE + 0x10)
+}
+
 fn wanted(rules: &[u32]) -> bool {
     rules.iter().any(|r| match *r {
         JOB => JOBS.load(Ordering::Relaxed),
@@ -117,6 +150,11 @@ struct State {
     done: HashMap<u32, u8>,
     listed: bool,
     said: bool,
+    dots_off: bool,
+    dots_wait: f64,
+    dots_said: bool,
+    /// Icons that got their look before the dot was taken out or put back.
+    redo: bool,
 }
 
 struct QuietRadar {
@@ -130,6 +168,26 @@ impl QuietRadar {
         // SAFETY: called from `tick`, on the script thread, with the native's own two arguments.
         unsafe { self.host.natives().call::<1>(native, &[u64::from(handle), u64::from(SHORT_RANGE)]) }
             .is_some_and(|r| r[0] & 0xFF != 0)
+    }
+}
+
+impl QuietRadar {
+    /// Leaves the dot out of the invitation look, or puts it back.
+    fn dots(&self, s: &mut State, off: bool) {
+        if s.dots_off == off {
+            return;
+        }
+        let memory = self.host.memory();
+        let read = |at: usize, out: &mut [u8]| memory.read(at, out);
+        // Looked up again every time: a reload could have moved the list.
+        let Some(at) = invite_at(self.host.title_base(), &read) else { return };
+        let parts = INVITE_PARTS - u32::from(off);
+        // SAFETY: `invite_at` checked the entry; the list keeps its room, only its last part is skipped.
+        if unsafe { memory.write(at, &parts.to_le_bytes()) } {
+            s.dots_off = off;
+            s.redo = true;
+            self.host.log(LogLevel::Info, if off { "dot in the world for new missions: off" } else { "dot in the world for new missions: on" });
+        }
     }
 }
 
@@ -155,6 +213,15 @@ impl NativeMod for QuietRadar {
     fn tick(&self, _frame: u32, dt: f64, player_ready: bool) {
         let Ok(mut s) = self.state.lock() else { return };
         s.wait -= dt;
+        s.dots_wait -= dt;
+        if self.right_build && s.dots_wait <= 0.0 {
+            s.dots_wait = 1.0;
+            self.dots(&mut s, DOTS.load(Ordering::Relaxed));
+            if player_ready && DOTS.load(Ordering::Relaxed) && !s.dots_off && !s.dots_said {
+                s.dots_said = true;
+                self.host.log(LogLevel::Warn, "the look of new missions is not as expected: their dot stays");
+            }
+        }
         if !self.right_build || !player_ready || s.wait > 0.0 {
             return;
         }
@@ -174,6 +241,14 @@ impl NativeMod for QuietRadar {
                 let mut b = [0; 4];
                 let sprite = if read(i.sprite_at as usize + 8, &mut b) { u32_at(&b, 0) } else { 0 };
                 self.host.log(LogLevel::Info, &format!("icon {:06X} sprite {sprite:08X} flags {:08X} rules {:08X?}", i.handle, i.flags, i.rules));
+            }
+        }
+        if std::mem::take(&mut s.redo) {
+            // Any change of its rules makes the title build an icon's look again.
+            for i in all.iter().filter(|i| i.rules.contains(&INVITED) && !i.rules.contains(&SHORT_RANGE)) {
+                if self.rule(ADD_MODIFIER, i.handle) {
+                    self.rule(REMOVE_MODIFIER, i.handle);
+                }
             }
         }
         s.done.retain(|h, _| all.iter().any(|i| i.handle == *h));
@@ -199,7 +274,11 @@ impl NativeMod for QuietRadar {
         }
     }
 
-    fn shutdown(&self) {}
+    fn shutdown(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            self.dots(&mut s, false);
+        }
+    }
 }
 
 declare_mod!(QuietRadar);
@@ -240,5 +319,35 @@ mod tests {
         assert_eq!(all.iter().map(|i| wanted(&i.rules)).collect::<Vec<_>>(), [true, false, true, false]);
         head[8] = 0;
         assert!(icons(pool.as_ptr() as usize, &read).is_none());
+    }
+
+    #[test]
+    fn invitation_look_is_found_only_as_expected() {
+        const BASE: usize = 0x1_4000_0000;
+        let mut mem: HashMap<usize, u8> = HashMap::new();
+        let mut put = |at: usize, b: &[u8]| b.iter().enumerate().for_each(|(i, v)| drop(mem.insert(at + i, *v)));
+        put(BASE + STYLES_RVA, &0x1000u64.to_le_bytes());
+        put(BASE + STYLES_RVA + 8, &2u16.to_le_bytes());
+        put(0x1000, &[0; STYLE * 2]);
+        put(0x1000 + STYLE, &INVITE.to_le_bytes());
+        put(0x1000 + STYLE + 0x10, &9u32.to_le_bytes());
+        put(0x1000 + STYLE + 0x14, &9u32.to_le_bytes());
+        put(0x1000 + STYLE + 0x18, &0x2000u64.to_le_bytes());
+        put(0x2000 + 64, &0x3000u64.to_le_bytes());
+        put(0x3000, &((BASE + DOT_RVA) as u64).to_le_bytes());
+        let find = |mem: &HashMap<usize, u8>| {
+            invite_at(BASE, &|at: usize, out: &mut [u8]| {
+                out.iter_mut().enumerate().all(|(i, o)| mem.get(&(at + i)).map(|v| *o = *v).is_some())
+            })
+        };
+        let count = 0x1000 + STYLE + 0x10;
+        assert_eq!(find(&mem), Some(count));
+        mem.insert(count, 8); // already taken out
+        assert_eq!(find(&mem), Some(count));
+        mem.insert(count, 7);
+        assert_eq!(find(&mem), None);
+        mem.insert(count, 9);
+        mem.insert(0x3000, 0); // another kind of part
+        assert_eq!(find(&mem), None);
     }
 }
