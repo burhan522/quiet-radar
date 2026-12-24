@@ -1,5 +1,5 @@
 name = "Quiet Radar"
-version = "0.2.1"
+version = "0.2.2"
 author = "burhan522"
 description = "Side job and bank icons no longer stick to the edge of the radar. They show up when you are close and stay on the big map."
 library = "libquiet_radar.so"
